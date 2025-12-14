@@ -13,7 +13,7 @@ def load_llm():
 
     model = AutoModelForCausalLM.from_pretrained(
         MODEL_NAME,
-        torch_dtype=torch.float32,   # CPU safe
+         dtype=torch.float16,  # CPU safe
         low_cpu_mem_usage=True
     )
 

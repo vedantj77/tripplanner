@@ -1,12 +1,45 @@
 import streamlit as st
 import re
-from llm import generate_itinerary_llm
-from workflow import app
-from helper_func import clean_weather
-from predefined_itineraries import ITINERARIES
+import sys
+import traceback
+from datetime import datetime
+
+# Try to import LLM modules with error handling
+try:
+    from llm import generate_itinerary_llm
+    LLM_AVAILABLE = True
+except ImportError as e:
+    st.warning(f"LLM module import warning: {e}")
+    LLM_AVAILABLE = False
+    generate_itinerary_llm = None
+except Exception as e:
+    st.warning(f"LLM loading issue: {e}")
+    LLM_AVAILABLE = False
+    generate_itinerary_llm = None
+
+try:
+    from workflow import app as workflow_app
+    WORKFLOW_AVAILABLE = True
+except:
+    WORKFLOW_AVAILABLE = False
+    workflow_app = None
+
+try:
+    from helper_func import clean_weather
+    HELPER_AVAILABLE = True
+except:
+    HELPER_AVAILABLE = False
+    clean_weather = None
+
+try:
+    from predefined_itineraries import ITINERARIES
+    PREDEFINED_AVAILABLE = True
+except:
+    PREDEFINED_AVAILABLE = False
+    ITINERARIES = {}
+
 import pandas as pd
 import requests
-from datetime import datetime
 
 # ===============================
 # PAGE CONFIG
@@ -241,7 +274,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # ===============================
-# SIDEBAR
+# SIDEBAR - FIXED WITH UNIQUE KEYS
 # ===============================
 with st.sidebar:
     # Using columns to create card-like appearance
@@ -255,11 +288,27 @@ with st.sidebar:
     st.markdown("#### 📊 Display Options")
     col1, col2 = st.columns(2)
     with col1:
-        show_weather = st.checkbox("Weather", value=True, help="Show weather forecast")
+        show_weather = st.checkbox("Weather", value=True, help="Show weather forecast", key="sidebar_weather")
     with col2:
-        show_stats = st.checkbox("Statistics", value=True, help="Show trip statistics")
+        show_stats = st.checkbox("Statistics", value=True, help="Show trip statistics", key="sidebar_stats")
     
-    detailed_view = st.checkbox("Detailed View", value=True, help="Show detailed itinerary")
+    detailed_view = st.checkbox("Detailed View", value=True, help="Show detailed itinerary", key="sidebar_detailed")
+    
+    st.markdown("---")
+    
+    # System status
+    st.markdown("#### 🖥 System Status")
+    status_col1, status_col2 = st.columns(2)
+    with status_col1:
+        if LLM_AVAILABLE:
+            st.success("🤖 LLM Ready")
+        else:
+            st.warning("⚠️ LLM Offline")
+    with status_col2:
+        if PREDEFINED_AVAILABLE:
+            st.success(f"📋 {len(ITINERARIES)} Itineraries")
+        else:
+            st.warning("⚠️ No Predefined")
     
     st.markdown("---")
     
@@ -267,12 +316,12 @@ with st.sidebar:
     st.markdown("#### ⚡ Quick Actions")
     action_col1, action_col2 = st.columns(2)
     with action_col1:
-        if st.button("🔄 Reset", use_container_width=True, help="Clear all inputs"):
+        if st.button("🔄 Reset", width='stretch', help="Clear all inputs", key="sidebar_reset"):
             for key in list(st.session_state.keys()):
                 del st.session_state[key]
             st.rerun()
     with action_col2:
-        if st.button("💾 Save", use_container_width=True, help="Save itinerary"):
+        if st.button("💾 Save", width='stretch', help="Save itinerary", key="sidebar_save"):
             st.success("Saved! (Demo)")
     
     st.markdown("---")
@@ -333,7 +382,7 @@ for idx, (dest, info) in enumerate(popular_dests.items()):
         if st.button(
             f"{info['emoji']} {dest}",
             key=f"quick_{dest}",
-            use_container_width=True,
+            width='stretch',
             help=f"Plan a trip to {dest}"
         ):
             st.session_state.destination_input = dest
@@ -343,7 +392,76 @@ for idx, (dest, info) in enumerate(popular_dests.items()):
 st.markdown("---")
 
 # ===============================
-# MAIN FORM
+# FALLBACK ITINERARY GENERATOR
+# ===============================
+def generate_fallback_itinerary(destination: str, days: int, budget: int, interests: list) -> str:
+    """Generate a simple itinerary when LLM is not available"""
+    
+    interest_str = ", ".join(interests) if interests else "general exploration"
+    
+    itinerary = f"""
+## 🗺️ {days}-Day Trip to {destination}
+
+**Budget:** ₹{budget:,}  
+**Interests:** {interest_str}
+
+### Day 1: Arrival & Exploration
+- **Morning:** Arrive in {destination}, check into accommodation
+- **Afternoon:** Explore the local area, visit main attractions
+- **Evening:** Enjoy local cuisine, relax and acclimatize
+
+"""
+    
+    if days > 1:
+        itinerary += """
+### Day 2: Main Attractions
+- **Morning:** Visit top-rated landmarks and historical sites
+- **Afternoon:** Try local food specialties
+- **Evening:** Cultural experiences or entertainment
+
+"""
+    
+    if days > 2:
+        itinerary += """
+### Day 3: Nature & Adventure
+- **Morning:** Outdoor activities based on your interests
+- **Afternoon:** Shopping for souvenirs and local products
+- **Evening:** Farewell dinner with local specialties
+
+"""
+    
+    if days > 3:
+        for day in range(4, days + 1):
+            itinerary += f"""
+### Day {day}: Extended Exploration
+- **Morning:** Optional day trip or deeper exploration
+- **Afternoon:** Relaxation or additional activities
+- **Evening:** Enjoy local nightlife or cultural shows
+
+"""
+    
+    itinerary += f"""
+## 💰 Budget Breakdown (Estimated)
+- Accommodation: ₹{budget * 0.4:,.0f} (40%)
+- Food & Dining: ₹{budget * 0.25:,.0f} (25%)
+- Transportation: ₹{budget * 0.2:,.0f} (20%)
+- Activities: ₹{budget * 0.1:,.0f} (10%)
+- Shopping/Misc: ₹{budget * 0.05:,.0f} (5%)
+
+## 📝 Tips for Your Trip
+1. Check local weather forecast before packing
+2. Book accommodations in advance for better rates
+3. Try local transportation for authentic experience
+4. Keep emergency contacts and documents handy
+5. Respect local customs and traditions
+
+*Note: This is a template itinerary. For personalized recommendations, try when LLM service is available.*
+"""
+    
+    return itinerary
+
+# ===============================
+# MAIN FORM - FIXED LABELS
 # ===============================
 st.markdown("### ✨ Plan Your Trip")
 
@@ -368,12 +486,12 @@ with form_container:
                 help="Where do you want to go?"
             )
             
-            # Trip duration with visual slider - MATCHING PREDEFINED ITINERARIES (3, 5, 7 days)
+            # Trip duration with visual slider - FIXED LABEL
             st.markdown("**Trip Duration**")
             trip_days = st.select_slider(
-                "",
-                options=[3, 5, 7],  # Match your predefined itineraries
-                value=3,  # Default to 3 days
+                "Select number of days",
+                options=[3, 5, 7],
+                value=3,
                 label_visibility="collapsed"
             )
             st.caption(f"Selected: **{trip_days} day{'s' if trip_days > 1 else ''}**")
@@ -381,10 +499,10 @@ with form_container:
         with col2:
             st.markdown("#### 💰 Budget & Interests")
             
-            # Budget slider with currency
+            # Budget slider with currency - FIXED LABEL
             st.markdown("**Budget**")
             budget = st.select_slider(
-                "",
+                "Select budget range",
                 options=[5000, 10000, 25000, 50000, 100000, 200000, 500000],
                 value=50000,
                 label_visibility="collapsed",
@@ -472,7 +590,8 @@ def get_weather_forecast(city: str):
                 "longitude": lon,
                 "daily": "temperature_2m_min,temperature_2m_max",
                 "timezone": "auto"
-            }
+            },
+            timeout=5
         )
         
         daily = weather_resp.json().get("daily", {})
@@ -492,7 +611,7 @@ def get_weather_forecast(city: str):
         return None, None
 
 # ===============================
-# OUTPUT SECTION - UPDATED TO HANDLE PREDEFINED ITINERARIES PROPERLY
+# OUTPUT SECTION
 # ===============================
 if submitted:
     if not destination.strip():
@@ -531,126 +650,117 @@ if submitted:
         
         # Tab 1: Itinerary
         with tab1:
-            # Check if we have a predefined itinerary
-            if matched_key and matched_key in ITINERARIES and trip_days in ITINERARIES[matched_key]:
-                st.success(f"✅ Using curated itinerary for {destination}")
+            try:
+                # Check if we have a predefined itinerary
+                if PREDEFINED_AVAILABLE and matched_key and matched_key in ITINERARIES and trip_days in ITINERARIES[matched_key]:
+                    st.success(f"✅ Using curated itinerary for {destination}")
+                    
+                    # Get the itinerary
+                    itinerary = ITINERARIES[matched_key][trip_days]
+                    
+                    # Get destination info if available
+                    if "best_time" in ITINERARIES[matched_key]:
+                        with st.expander("📌 **Destination Information**", expanded=True):
+                            col1, col2 = st.columns(2)
+                            with col1:
+                                st.markdown(f"**Best Time to Visit:**\n{ITINERARIES[matched_key]['best_time']}")
+                            with col2:
+                                st.markdown(f"**Things to Carry:**\n{ITINERARIES[matched_key]['things_to_carry']}")
+                    
+                elif LLM_AVAILABLE and generate_itinerary_llm:
+                    with st.status("🤖 Generating AI itinerary...", expanded=True) as status:
+                        st.write("Analyzing your preferences...")
+                        st.write("Researching destinations...")
+                        itinerary = generate_itinerary_llm(
+                            destination=destination,
+                            days=trip_days,
+                            budget=budget,
+                            interests=[i.split(" ")[-1] for i in interests]
+                        )
+                        status.update(label="✅ Itinerary generated!", state="complete")
                 
-                # Get the itinerary
-                itinerary = ITINERARIES[matched_key][trip_days]
-                
-                # Get destination info if available
-                if "best_time" in ITINERARIES[matched_key]:
-                    with st.expander("📌 **Destination Information**", expanded=True):
-                        col1, col2 = st.columns(2)
-                        with col1:
-                            st.markdown(f"**Best Time to Visit:**\n{ITINERARIES[matched_key]['best_time']}")
-                        with col2:
-                            st.markdown(f"**Things to Carry:**\n{ITINERARIES[matched_key]['things_to_carry']}")
-                
-            else:
-                with st.status("🤖 Generating AI itinerary...", expanded=True) as status:
-                    st.write("Analyzing your preferences...")
-                    st.write("Researching destinations...")
-                    itinerary = generate_itinerary_llm(
+                else:
+                    st.info("⚠️ Using fallback itinerary (LLM service offline)")
+                    itinerary = generate_fallback_itinerary(
                         destination=destination,
                         days=trip_days,
                         budget=budget,
                         interests=[i.split(" ")[-1] for i in interests]
                     )
-                    status.update(label="✅ Itinerary generated!", state="complete")
-            
-            # Display itinerary in card format
-            st.markdown(f"### 📅 {trip_days}-Day Itinerary for {destination}")
-            
-            # Stats row
-            stats_col1, stats_col2, stats_col3 = st.columns(3)
-            with stats_col1:
-                st.metric("Total Budget", f"₹{budget:,}")
-            with stats_col2:
-                st.metric("Per Day", f"₹{budget//trip_days:,}")
-            with stats_col3:
-                st.metric("Trip Duration", f"{trip_days} day{'s' if trip_days > 1 else ''}")
-            
-            # Display itinerary with proper formatting
-            if matched_key and matched_key in ITINERARIES:
-                # For predefined itineraries, display as Markdown
-                st.markdown(itinerary)
-            else:
-                # For AI-generated itineraries, clean and display
-                cleaned_itinerary = clean_llm_output(itinerary)
                 
-                # Try to parse day by day
-                if "### Day" in cleaned_itinerary or "Day 1" in cleaned_itinerary:
-                    # Split by day markers
-                    day_markers = ["### Day", "Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Day 7"]
-                    for marker in day_markers:
-                        if marker in cleaned_itinerary:
-                            days = cleaned_itinerary.split(marker)
-                            for i, day_content in enumerate(days[1:], 1):
-                                with st.expander(f"**Day {i}** - {day_content.split(':')[0].strip() if ':' in day_content else 'Activities'}", expanded=(i == 1)):
-                                    st.markdown(f"""
-                                    <div class="day-card">
-                                    {day_content.replace(':', ': ', 1) if ':' in day_content else day_content}
-                                    </div>
-                                    """, unsafe_allow_html=True)
-                            break
-                    else:
-                        st.markdown(f"""
-                        <div class="day-card">
-                        {cleaned_itinerary}
-                        </div>
-                        """, unsafe_allow_html=True)
-                else:
-                    st.markdown(f"""
-                    <div class="day-card">
-                    {cleaned_itinerary}
-                    </div>
-                    """, unsafe_allow_html=True)
+                # Display itinerary in card format
+                st.markdown(f"### 📅 {trip_days}-Day Itinerary for {destination}")
+                
+                # Stats row
+                stats_col1, stats_col2, stats_col3 = st.columns(3)
+                with stats_col1:
+                    st.metric("Total Budget", f"₹{budget:,}")
+                with stats_col2:
+                    st.metric("Per Day", f"₹{budget//trip_days:,}")
+                with stats_col3:
+                    st.metric("Trip Duration", f"{trip_days} day{'s' if trip_days > 1 else ''}")
+                
+                # Display itinerary
+                st.markdown(itinerary)
+                
+            except Exception as e:
+                st.error(f"Error generating itinerary: {str(e)}")
+                st.info("Using fallback itinerary due to error")
+                itinerary = generate_fallback_itinerary(
+                    destination=destination,
+                    days=trip_days,
+                    budget=budget,
+                    interests=[i.split(" ")[-1] for i in interests]
+                )
+                st.markdown(itinerary)
             
-            # Export options
+            # Export options - FIXED WITH UNIQUE KEYS
             st.markdown("---")
             st.markdown("#### 📁 Export Options")
             export_col1, export_col2, export_col3 = st.columns(3)
             with export_col1:
-                if st.button("📄 Save as PDF", use_container_width=True):
+                if st.button("📄 Save as PDF", width='stretch', key="export_pdf"):
                     st.info("Feature coming soon!")
             with export_col2:
-                if st.button("📱 Mobile View", use_container_width=True):
+                if st.button("📱 Mobile View", width='stretch', key="export_mobile"):
                     st.info("Feature coming soon!")
             with export_col3:
-                if st.button("📋 Copy Text", use_container_width=True):
+                if st.button("📋 Copy Text", width='stretch', key="export_copy"):
                     st.success("Copied to clipboard!")
         
         # Tab 2: Weather
         with tab2:
             if show_weather:
-                weather_df, country = get_weather_forecast(destination)
-                
-                if weather_df is not None:
-                    st.markdown(f"""
-                    <div class="weather-card">
-                        <h3 style="margin: 0;">🌤️ Weather Forecast for {destination}</h3>
-                        <p style="margin: 0; opacity: 0.9;">{country} | Next 7 days</p>
-                    </div>
-                    """, unsafe_allow_html=True)
+                try:
+                    weather_df, country = get_weather_forecast(destination)
                     
-                    # Display as a nice table
-                    st.dataframe(
-                        weather_df,
-                        column_config={
-                            "Date": st.column_config.DateColumn("📅 Date"),
-                            "Min (°C)": st.column_config.NumberColumn("❄️ Min", format="%.1f°C"),
-                            "Max (°C)": st.column_config.NumberColumn("🔥 Max", format="%.1f°C")
-                        },
-                        use_container_width=True,
-                        hide_index=True
-                    )
-                    
-                    # Simple chart
-                    if len(weather_df) > 0:
-                        st.line_chart(weather_df.set_index("Date"))
-                else:
-                    st.info("🌡️ Weather data not available for this location")
+                    if weather_df is not None:
+                        st.markdown(f"""
+                        <div class="weather-card">
+                            <h3 style="margin: 0;">🌤️ Weather Forecast for {destination}</h3>
+                            <p style="margin: 0; opacity: 0.9;">{country} | Next 7 days</p>
+                        </div>
+                        """, unsafe_allow_html=True)
+                        
+                        # Display as a nice table
+                        st.dataframe(
+                            weather_df,
+                            column_config={
+                                "Date": st.column_config.DateColumn("📅 Date"),
+                                "Min (°C)": st.column_config.NumberColumn("❄️ Min", format="%.1f°C"),
+                                "Max (°C)": st.column_config.NumberColumn("🔥 Max", format="%.1f°C")
+                            },
+                            width='stretch',
+                            hide_index=True
+                        )
+                        
+                        # Simple chart
+                        if len(weather_df) > 0:
+                            st.line_chart(weather_df.set_index("Date"))
+                    else:
+                        st.info("🌡️ Weather data not available for this location")
+                except Exception as e:
+                    st.warning(f"Could not fetch weather data: {str(e)}")
         
         # Tab 3: Statistics
         with tab3:
